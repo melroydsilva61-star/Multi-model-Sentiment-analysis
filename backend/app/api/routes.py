@@ -1,13 +1,14 @@
 ﻿import json
+from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import models
 from app.db.database import get_db
-from app.services import text_analysis
+from app.services import image_analysis, text_analysis
 
 router = APIRouter()
 
@@ -24,6 +25,7 @@ class AnalysisRead(BaseModel):
     input_type: str
     status: str
     result: str | None
+    created_at: datetime | None
 
     class Config:
         from_attributes = True
@@ -69,6 +71,35 @@ def analyze_text(payload: TextAnalysisRequest, db: Session = Depends(get_db)):
     record = models.Analysis(
         modality='text',
         input_type='text',
+        status='completed',
+        result=json.dumps(result),
+    )
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+    return {'id': record.id, **result}
+
+
+@router.post('/image/analyze')
+def analyze_image(file: UploadFile = File(...), db: Session = Depends(get_db)):
+    try:
+        data = file.file.read()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f'Could not read uploaded file: {exc}') from exc
+    try:
+        result = image_analysis.engine.analyze(file.filename or 'upload', file.content_type, data)
+    except image_analysis.ImageTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except image_analysis.ImageValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except image_analysis.ImageModelError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f'Image analysis failed: {exc}') from exc
+
+    record = models.Analysis(
+        modality='image',
+        input_type=file.content_type or 'image',
         status='completed',
         result=json.dumps(result),
     )
