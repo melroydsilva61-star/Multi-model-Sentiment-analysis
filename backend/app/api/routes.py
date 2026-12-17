@@ -1,9 +1,13 @@
-﻿from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+﻿import json
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.db import models
 from app.db.database import get_db
+from app.services import text_analysis
 
 router = APIRouter()
 
@@ -42,3 +46,33 @@ def create_analysis(payload: AnalysisCreate, db: Session = Depends(get_db)):
 @router.get('/analyses', response_model=list[AnalysisRead])
 def list_analyses(db: Session = Depends(get_db)):
     return db.query(models.Analysis).order_by(models.Analysis.id.desc()).all()
+
+
+class TextAnalysisRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=settings.max_text_chars)
+
+
+@router.post('/text/analyze')
+def analyze_text(payload: TextAnalysisRequest, db: Session = Depends(get_db)):
+    cleaned = payload.text.strip()
+    if not cleaned:
+        raise HTTPException(status_code=400, detail='Text must not be empty.')
+    try:
+        result = text_analysis.engine.analyze(cleaned)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except text_analysis.ModelNotAvailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f'Text analysis failed: {exc}') from exc
+
+    record = models.Analysis(
+        modality='text',
+        input_type='text',
+        status='completed',
+        result=json.dumps(result),
+    )
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+    return {'id': record.id, **result}

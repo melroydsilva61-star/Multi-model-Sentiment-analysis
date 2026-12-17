@@ -1,8 +1,14 @@
-﻿from pydantic_settings import BaseSettings, SettingsConfigDict
+﻿import os
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 ROOT_DIR = BASE_DIR.parent
+MODEL_CACHE_DIR = ROOT_DIR / "models" / "huggingface"
+MODEL_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+os.environ.setdefault("HF_HOME", str(MODEL_CACHE_DIR))
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
 
 class Settings(BaseSettings):
@@ -10,6 +16,9 @@ class Settings(BaseSettings):
     api_prefix: str = "/api"
     database_path: Path = ROOT_DIR / "data" / "sentiment.db"
     cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+    max_text_chars: int = 10000
+    max_chunk_chars: int = 1200
+
 
     model_config = SettingsConfigDict(env_file=".env", env_prefix="APP_", extra="ignore")
 

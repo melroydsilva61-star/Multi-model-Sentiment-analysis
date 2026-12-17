@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import TextAnalysis from './TextAnalysis'
 
 const MODALITIES = ['Text', 'Images', 'Audio', 'Video', 'Documents']
 
@@ -7,6 +8,7 @@ type Health = { status: string; app: string } | null
 export default function App() {
   const [health, setHealth] = useState<Health>(null)
   const [error, setError] = useState('')
+  const [page, setPage] = useState<'home' | 'text'>('home')
 
   useEffect(() => {
     fetch('/api/health')
@@ -18,8 +20,18 @@ export default function App() {
       .catch((cause: Error) => setError(cause.message))
   }, [])
 
+  if (page === 'text') {
+    return (
+      <>
+        <nav className="nav"><button type="button" onClick={() => setPage('home')}>← Home</button></nav>
+        <TextAnalysis />
+      </>
+    )
+  }
+
   return (
     <main className="app">
+      <nav className="nav"><button type="button" onClick={() => setPage('text')}>Text Analysis →</button></nav>
       <section className="hero">
         <p className="eyebrow">Local AI workspace</p>
         <h1>Multimodal Sentiment &amp; Emotion Intelligence</h1>
@@ -39,8 +51,8 @@ export default function App() {
         {MODALITIES.map((modality) => (
           <article className="card" key={modality}>
             <h2>{modality}</h2>
-            <p>Analysis pipeline planned for this modality.</p>
-            <span className="tag">Foundation stage</span>
+            <p>{modality === 'Text' ? 'Live sentiment and emotion analysis available.' : 'Analysis pipeline planned for this modality.'}</p>
+            <span className="tag">{modality === 'Text' ? 'Available' : 'Foundation stage'}</span>
           </article>
         ))}
       </section>

@@ -1,6 +1,6 @@
 # Multimodal Sentiment & Emotion Intelligence System
 
-Local-first foundation for analysing sentiment and emotion in text, images, audio, video, and documents. This stage provides the project structure, Python backend, React frontend, SQLite storage, and a minimal working interface. AI analysis pipelines are not implemented yet.
+Local-first system for analysing sentiment and emotion in text, images, audio, video, and documents. Text analysis is implemented with local pretrained models; other modalities remain planned.
 
 ## Prerequisites
 
@@ -45,6 +45,7 @@ Open http://localhost:5173. The Vite dev server proxies `/api` requests to the b
 - `GET /api/health` — backend health check.
 - `POST /api/analyses` — create a placeholder analysis record.
 - `GET /api/analyses` — list stored analysis records.
+- `POST /api/text/analyze` — analyse text for sentiment, emotions, confidence, mixed sentiment, evidence and context cues.
 
 ## Storage and assets
 
@@ -52,7 +53,13 @@ Open http://localhost:5173. The Vite dev server proxies `/api` requests to the b
 - Datasets: `datasets/` (contents ignored by Git).
 - Models: `models/` (contents ignored by Git).
 
+## Text models
+
+- Sentiment: `cardiffnlp/twitter-roberta-base-sentiment-latest` (negative/neutral/positive, CC-BY-4.0).
+- Emotion: `j-hartmann/emotion-english-distilroberta-base` (anger, disgust, fear, joy, neutral, sadness, surprise).
+- Models download on first text analysis and cache in `models/huggingface/` (ignored by Git). CPU is used unless CUDA is available.
+
 ## Notes
 
-- No AI models or datasets are downloaded in this stage.
-- The frontend currently displays foundation status and planned modalities; it is not an analysis interface yet.
+- Sarcasm and mixed-sentiment detection are heuristic and not perfect.
+- Image, audio, video and document analysis are not implemented yet.
