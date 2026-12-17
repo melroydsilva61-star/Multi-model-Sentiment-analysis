@@ -1,0 +1,61 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+.Python
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# IDE/editor
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Node / frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Logs / temp
+*.log
+*.tmp
+tmp/
+temp/
+
+# Local runtime data
+data/*.db
+data/*.sqlite
+data/*.sqlite3
+
+# Datasets and model weights (keep folders, ignore contents)
+datasets/*
+!datasets/.gitkeep
+models/*
+!models/.gitkeep
+
+# Caches
+.cache/
+.pytest_cache/
+.mypy_cache/
+
+# TypeScript incremental build info
+*.tsbuildinfo
+
