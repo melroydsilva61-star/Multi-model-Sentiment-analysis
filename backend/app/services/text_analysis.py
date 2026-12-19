@@ -12,6 +12,7 @@ from app.config import settings
 SENTIMENT_MODEL = "cardiffnlp/twitter-roberta-base-sentiment-latest"
 EMOTION_MODEL = "j-hartmann/emotion-english-distilroberta-base"
 EMOTION_ALIASES = {"joy": "happiness"}
+EMOTION_LABELS = ["happiness", "sadness", "anger", "fear", "surprise", "disgust", "neutral"]
 CUE_WORDS = {
     "positive": {"love", "great", "excellent", "amazing", "wonderful", "happy", "good", "best", "enjoy", "fantastic"},
     "negative": {"hate", "awful", "terrible", "bad", "worst", "sad", "angry", "fear", "disgust", "horrible", "disappointed"},
@@ -122,6 +123,28 @@ class TextAnalysisEngine:
                 unique.append(item)
         return unique[:12]
 
+    def _sentences(self, text: str) -> list[str]:
+        sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", text.strip()) if s.strip()]
+        return sentences or [text.strip()]
+
+    def _emotion_segments(self, sentences: list[str]) -> list[str]:
+        segments: list[str] = []
+        for sentence in sentences:
+            parts = [p.strip(" ,;:-") for p in re.split(r"\b(?:but|however|although|though|yet|while|and then)\b|,(?=\s+(?:and|so|then)\b)|[;]", sentence, flags=re.IGNORECASE) if p.strip(" ,;:-")]
+            parts = [p for p in parts if len(self._tokens(p)) >= 3]
+            segments.extend(parts if len(parts) > 1 else [sentence])
+        return segments or sentences
+
+    def _normalize_label(self, label: str) -> str:
+        return EMOTION_ALIASES.get(label.lower(), label.lower())
+
+    def _normalize_scores(self, row: dict[str, float], labels: list[str]) -> dict[str, float]:
+        scores = {label: max(0.0, float(row.get(label, 0.0))) for label in labels}
+        total = sum(scores.values())
+        if total <= 0:
+            return {label: (1.0 if label == "neutral" else 0.0) for label in labels}
+        return {label: scores[label] / total for label in labels}
+
     def analyze(self, text: str) -> dict[str, Any]:
         if not isinstance(text, str):
             raise ValueError("Text must be a string.")
@@ -133,13 +156,15 @@ class TextAnalysisEngine:
 
         started = time.perf_counter()
         chunks = self._chunks(cleaned)
+        sentences = self._sentences(cleaned)
         sentiment_rows = self._scores("sentiment", SENTIMENT_MODEL, chunks)
         clause_texts: list[str] = []
         for chunk in chunks:
             parts = [part for part in re.split(r"\b(?:but|however|although|though|yet)\b", chunk, flags=re.IGNORECASE) if part.strip()]
             clause_texts.extend(parts if len(parts) > 1 else [])
         clause_rows = self._scores("sentiment", SENTIMENT_MODEL, clause_texts) if clause_texts else []
-        emotion_rows = self._scores("emotion", EMOTION_MODEL, chunks)
+        emotion_segments = self._emotion_segments(sentences)
+        emotion_rows_raw = self._scores("emotion", EMOTION_MODEL, emotion_segments)
 
         sentiment_scores = self._aggregate(sentiment_rows, {"positive", "negative", "neutral"})
         sentiment = max(sentiment_scores, key=sentiment_scores.get)
@@ -152,14 +177,71 @@ class TextAnalysisEngine:
         mixed = mixed or bool(len(clause_labels) > 1)
         mixed = mixed or 0.20 <= margin < 0.35
 
-        raw_emotions = self._aggregate(
-            emotion_rows, set(emotion_rows[0].keys()) if emotion_rows else set()
-        )
-        mapped: dict[str, float] = {}
-        for label, score in raw_emotions.items():
-            mapped[EMOTION_ALIASES.get(label, label)] = max(mapped.get(EMOTION_ALIASES.get(label, label), 0.0), score)
-        ranked = sorted(((label, score) for label, score in mapped.items() if label != "neutral"), key=lambda item: item[1], reverse=True)
-        emotions = [{"label": label, "confidence": round(score, 4)} for label, score in ranked[:6]]
+        emotion_rows: list[dict[str, float]] = []
+        for row in emotion_rows_raw:
+            mapped_row: dict[str, float] = {label: 0.0 for label in EMOTION_LABELS}
+            for label, score in row.items():
+                mapped_row[self._normalize_label(label)] = max(mapped_row.get(self._normalize_label(label), 0.0), float(score))
+            emotion_rows.append(self._normalize_scores(mapped_row, EMOTION_LABELS))
+
+        segment_breakdown: list[dict[str, Any]] = []
+        distribution_acc = {label: 0.0 for label in EMOTION_LABELS}
+        mean_acc = {label: 0.0 for label in EMOTION_LABELS}
+        for text_segment, row in zip(emotion_segments, emotion_rows):
+            ranked_row = sorted(row.items(), key=lambda item: item[1], reverse=True)
+            top_label, top_score = ranked_row[0]
+            second_score = ranked_row[1][1] if len(ranked_row) > 1 else 0.0
+            margin_row = top_score - second_score
+            is_ambiguous = top_label != "neutral" and (top_score < 0.45 or margin_row < 0.12)
+            if top_label == "neutral" and top_score < 0.55 and ranked_row[1][0] != "neutral" and ranked_row[1][1] >= 0.30:
+                top_label, top_score = ranked_row[1]
+                is_ambiguous = True
+            display_label = "ambiguous" if is_ambiguous else top_label
+            weight = 1.0
+            if not is_ambiguous:
+                distribution_acc[top_label] += weight
+            for label in EMOTION_LABELS:
+                mean_acc[label] += row[label]
+            segment_breakdown.append({
+                "text": text_segment,
+                "dominant_emotion": display_label,
+                "confidence": round(top_score, 4),
+                "scores": {label: round(row[label], 4) for label in EMOTION_LABELS},
+            })
+
+        seg_count = max(len(emotion_rows), 1)
+        mean_scores = {label: mean_acc[label] / seg_count for label in EMOTION_LABELS}
+        dist_total = sum(distribution_acc.values())
+        if dist_total <= 0:
+            emotion_distribution = {label: (1.0 if label == "neutral" else 0.0) for label in EMOTION_LABELS}
+        else:
+            emotion_distribution = {label: distribution_acc[label] / dist_total for label in EMOTION_LABELS}
+
+        ranked = sorted(mean_scores.items(), key=lambda item: item[1], reverse=True)
+        ranked_non_neutral = [(label, score) for label, score in ranked if label != "neutral"]
+        dominant_emotion = ranked[0][0]
+        if dist_total > 0:
+            dominant_emotion = max(EMOTION_LABELS, key=lambda label: (emotion_distribution.get(label, 0.0), mean_scores.get(label, 0.0)))
+            dist_ranked = sorted(((l, emotion_distribution[l]) for l in EMOTION_LABELS), key=lambda x: x[1], reverse=True)
+            top_share, second_share = dist_ranked[0][1], dist_ranked[1][1]
+            if top_share > 0 and (top_share - second_share) < 0.10 and top_share < 0.40:
+                dominant_emotion = "mixed"
+        elif ranked_non_neutral and ranked_non_neutral[0][1] >= 0.18:
+            dominant_emotion = ranked_non_neutral[0][0]
+
+        dominant_confidence = mean_scores.get(dominant_emotion, max(mean_scores.values()) if mean_scores else 0.0)
+
+        emotions = [
+            {
+                "label": label,
+                "score": round(emotion_distribution[label], 4),
+                "distribution": round(emotion_distribution[label], 4),
+                "model_confidence": round(mean_scores[label], 4),
+                "confidence": round(mean_scores[label], 4),
+            }
+            for label, _ in ranked
+            if emotion_distribution.get(label, 0.0) > 0 or mean_scores[label] >= 0.05
+        ]
 
         flags = self._context_flags(cleaned)
         adjusted_sentiment = sentiment
@@ -174,12 +256,19 @@ class TextAnalysisEngine:
             "sentiment_scores": {label: round(score, 4) for label, score in sentiment_scores.items()},
             "confidence": round(confidence, 4),
             "mixed_sentiment": mixed or adjusted_sentiment == "mixed",
-            "emotion": ranked[0][0] if ranked and ranked[0][1] >= 0.20 else "neutral",
+            "emotion": dominant_emotion,
             "emotions": emotions,
-            "emotion_scores": {label: round(score, 4) for label, score in mapped.items()},
+            "emotion_scores": {label: round(mean_scores[label], 4) for label in EMOTION_LABELS},
+            "emotion_distribution": {label: round(emotion_distribution[label], 4) for label in EMOTION_LABELS},
+            "dominant_emotion": dominant_emotion,
+            "emotion_confidence": round(dominant_confidence, 4),
+            "emotion_segments": segment_breakdown,
+            "emotion_distribution_method": "Share of analyzed sentence/clause segments whose top predicted emotion is dominant (ambiguous segments excluded from share). Model confidence is the mean model probability per emotion across segments.",
             "evidence": self._evidence(cleaned, tokens),
             "context": flags,
             "chunks_analyzed": len(chunks),
+            "sentences_analyzed": len(sentences),
+            "segments_analyzed": len(emotion_segments),
             "models": {"sentiment": SENTIMENT_MODEL, "emotion": EMOTION_MODEL},
             "inference_ms": round((time.perf_counter() - started) * 1000, 1),
         }

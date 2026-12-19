@@ -9,7 +9,12 @@ MODEL_CACHE_DIR = ROOT_DIR / "models" / "huggingface"
 MODEL_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 OCR_CACHE_DIR = ROOT_DIR / "models" / "easyocr"
 OCR_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+OPENCV_MODEL_DIR = ROOT_DIR / "models" / "opencv"
+OPENCV_MODEL_DIR.mkdir(parents=True, exist_ok=True)
+TORCH_CACHE_DIR = ROOT_DIR / "models" / "torch"
+TORCH_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 os.environ.setdefault("HF_HOME", str(MODEL_CACHE_DIR))
+os.environ.setdefault("TORCH_HOME", str(TORCH_CACHE_DIR))
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 os.environ.setdefault("EASYOCR_MODULE_PATH", str(OCR_CACHE_DIR))
 

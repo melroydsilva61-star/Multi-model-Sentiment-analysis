@@ -1,17 +1,26 @@
 import { useState } from 'react'
 import { Chip, ConfidenceBar, EmptyState, Icon, PageHeader, Panel, ScoreRing, SectionLabel } from './components/Ui'
 
-type Emotion = { label: string; confidence: number }
+type Emotion = { label: string; confidence: number; score?: number; distribution?: number; model_confidence?: number }
+type Segment = { text: string; dominant_emotion: string; confidence: number; scores: Record<string, number> }
 type AnalysisResult = {
   sentiment: string
   sentiment_scores?: Record<string, number>
   confidence: number
   mixed_sentiment: boolean
+  emotion?: string
+  dominant_emotion?: string
+  emotion_confidence?: number
   emotions: Emotion[]
+  emotion_distribution?: Record<string, number>
+  emotion_segments?: Segment[]
+  emotion_distribution_method?: string
   evidence: string[]
   context: Record<string, boolean>
   inference_ms: number
   chunks_analyzed: number
+  sentences_analyzed?: number
+  segments_analyzed?: number
 }
 
 const MAX_CHARS = 10000
@@ -105,7 +114,7 @@ export default function TextAnalysis() {
             <>
               <Panel className="hero-result">
                 <div className="hero-result-main">
-                  <ScoreRing value={result.confidence} label="confidence" />
+                  <ScoreRing value={result.confidence} label="sentiment confidence" />
                   <div>
                     <p className="eyebrow">Predicted sentiment</p>
                     <h2 className="result-title">{result.sentiment}</h2>
@@ -113,11 +122,13 @@ export default function TextAnalysis() {
                       {result.mixed_sentiment && <Chip tone="warning">Mixed sentiment</Chip>}
                       <Chip tone="neutral">{result.inference_ms} ms</Chip>
                       <Chip tone="neutral">{result.chunks_analyzed} chunk{result.chunks_analyzed === 1 ? '' : 's'}</Chip>
+                      {typeof result.segments_analyzed === 'number' && <Chip tone="neutral">{result.segments_analyzed} segment{result.segments_analyzed === 1 ? '' : 's'}</Chip>}
                     </div>
                   </div>
                 </div>
                 {result.sentiment_scores && (
                   <div className="score-list">
+                    <p className="muted">Sentiment model confidence (per label)</p>
                     {Object.entries(result.sentiment_scores).map(([label, value]) => (
                       <ConfidenceBar key={label} label={label} value={value} tone={toneFor(label)} />
                     ))}
@@ -125,13 +136,47 @@ export default function TextAnalysis() {
                 )}
               </Panel>
 
-              <Panel title="Emotion spectrum" subtitle="Ranked predictions from the emotion model">
+              <Panel title="Emotion analysis" subtitle="Distribution is based on segment-level predictions; confidence is the model's mean probability.">
+                <div className="hero-result-main" style={{ marginBottom: 12 }}>
+                  <ScoreRing value={result.emotion_confidence ?? result.confidence} label="emotion confidence" />
+                  <div>
+                    <p className="eyebrow">Dominant emotion</p>
+                    <h2 className="result-title">{result.dominant_emotion || result.emotion || 'neutral'}</h2>
+                    <div className="chip-row">
+                      <Chip tone="accent">Dominant = strongest overall evidence</Chip>
+                    </div>
+                  </div>
+                </div>
+                <SectionLabel>Emotion distribution (share of analyzed segments)</SectionLabel>
                 <div className="score-list">
                   {result.emotions.map((emotion) => (
-                    <ConfidenceBar key={emotion.label} label={emotion.label} value={emotion.confidence} />
+                    <ConfidenceBar key={`dist-${emotion.label}`} label={emotion.label} value={emotion.distribution ?? emotion.score ?? 0} />
                   ))}
                 </div>
+                <SectionLabel>Model confidence (mean probability per emotion)</SectionLabel>
+                <div className="score-list">
+                  {result.emotions.map((emotion) => (
+                    <ConfidenceBar key={`conf-${emotion.label}`} label={emotion.label} value={emotion.model_confidence ?? emotion.confidence} tone="cyan" />
+                  ))}
+                </div>
+                {result.emotion_distribution_method && <p className="muted" style={{ marginTop: 12 }}>{result.emotion_distribution_method}</p>}
               </Panel>
+
+              {result.emotion_segments && result.emotion_segments.length > 0 && (
+                <Panel title="Segment-level emotions" subtitle="How each sentence/clause was interpreted">
+                  <div className="segment-list">
+                    {result.emotion_segments.map((seg, index) => (
+                      <div key={`${index}-${seg.dominant_emotion}`} className="segment-card">
+                        <div className="segment-head">
+                          <Chip tone={seg.dominant_emotion === 'ambiguous' ? 'warning' : 'neutral'}>{seg.dominant_emotion}</Chip>
+                          <span className="muted">confidence {Math.round(seg.confidence * 100)}%</span>
+                        </div>
+                        <p className="segment-text">{seg.text}</p>
+                      </div>
+                    ))}
+                  </div>
+                </Panel>
+              )}
 
               <Panel title="Evidence and context" subtitle="Signals that influenced the interpretation">
                 <SectionLabel>Important words and phrases</SectionLabel>
